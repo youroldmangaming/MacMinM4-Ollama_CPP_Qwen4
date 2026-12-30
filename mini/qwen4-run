@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# qwen4-run: starts Qwen4-35B-A3B (4-bit) on the Mac mini. update.sh installs it as ~/.local/bin/qwen4-run.
+# Ctrl+C stops it. One run with other settings: CTX=16384 qwen4-run   PORT=8090 qwen4-run   HOST=127.0.0.1 qwen4-run
+#
+# The model is larger than memory. mmap reads it from disk as needed; --cpu-moe keeps the experts off the GPU.
+# -ub 2048 reads prompts and pictures in bigger pieces, so the model is read from disk fewer times.
+# --mmproj-offload lets the GPU read pictures: about 1 minute each, against 10 on the CPU.
+# --no-repack matters: without it the experts are copied into memory and swap, and it runs 3 to 10 times slower.
+set -euo pipefail
+CTX="${CTX:-49152}"
+PORT="${PORT:-8082}"
+HOST="${HOST:-0.0.0.0}"
+DIR="$HOME/models/qwen4-35b-q4_k_m"
+MODEL="$DIR/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"
+[[ -f "$MODEL" ]] || { echo "The model is missing: $MODEL. Run setup.sh or update.sh." >&2; exit 1; }
+if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+  echo "Port $PORT is in use: Qwen may already be running. Stop it with: pkill -x llama-server" >&2; exit 1
+fi
+exec /opt/homebrew/bin/llama-server \
+  -m "$MODEL" --mmproj "$DIR/mmproj-BF16.gguf" \
+  --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU --cpu-moe --no-repack \
+  -c "$CTX" -b 2048 -ub 2048 -np 1 -fa on -ctk q8_0 -ctv q8_0 --cache-ram 0 \
+  --jinja --mmproj-offload --image-min-tokens 1024 --image-max-tokens 2048 \
+  --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.01 \
+  --presence-penalty 1.5 --reasoning on \
+  --host "$HOST" --port "$PORT" --api-key-file "$HOME/.qwen4-key" "$@"
